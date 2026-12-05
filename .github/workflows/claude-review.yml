@@ -1,0 +1,57 @@
+name: Claude review
+
+# Reviews pull requests on this fork before they go upstream. Runs once when a PR is opened
+# (or marked ready / reopened), and again whenever a comment on the PR mentions @claude.
+on:
+  pull_request:
+    types: [opened, ready_for_review, reopened]
+  issue_comment:
+    types: [created]
+  pull_request_review_comment:
+    types: [created]
+
+concurrency:
+  group: claude-review-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    if: >-
+      (github.event_name == 'pull_request' && !github.event.pull_request.draft &&
+       github.event.pull_request.head.repo.full_name == github.repository) ||
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request &&
+       contains(github.event.comment.body, '@claude') && github.event.comment.user.login == github.repository_owner) ||
+      (github.event_name == 'pull_request_review_comment' &&
+       contains(github.event.comment.body, '@claude') && github.event.comment.user.login == github.repository_owner)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
+            COMMENT: ${{ github.event.comment.body }}
+
+            This fork prepares pull requests for google/tunix (JAX post-training library).
+            Review the PR for correctness: read the diff with `gh pr diff`, and the files it
+            touches and their callers where you need context. Look for bugs the change adds or
+            makes worse, behavior changes for other users of the touched code (other trainers,
+            learners, rollout engines, backends), concurrency and donation/aliasing hazards,
+            missing or wrong tests, and anything a Tunix maintainer would reject. If COMMENT
+            asks for something specific, address that.
+
+            Only report real problems, with a concrete failure scenario. No praise, no style
+            nitpicks. Put each problem as an inline comment on its line, then one short summary
+            comment with `gh pr comment` (say "No problems found." if so).
+          claude_args: |
+            --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*),Read,Grep,Glob"
